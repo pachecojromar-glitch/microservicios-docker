@@ -1,0 +1,43 @@
+services:
+  users-api:
+    build: ./users-api
+    container_name: users-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - users_data:/data
+    restart: unless-stopped
+
+  auth-api:
+    build: ./auth-api
+    container_name: auth-api
+    ports:
+      - "8001:8001"
+    volumes:
+      - auth_data:/data
+    restart: unless-stopped
+
+  orders-api:
+    build: ./orders-api
+    container_name: orders-api
+    ports:
+      - "8002:8002"
+    volumes:
+      - orders_data:/data
+    restart: unless-stopped
+
+  products-api:
+    build: ./products-api
+    container_name: products-api
+    ports:
+      - "8003:8003"
+    volumes:
+      - products_data:/data
+    restart: unless-stopped
+
+# Un volumen por servicio: cada API solo ve su propia base de datos
+volumes:
+  users_data:
+  auth_data:
+  orders_data:
+  products_data:
