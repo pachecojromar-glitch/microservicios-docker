@@ -1,0 +1,6 @@
+data/
+*.db
+node_modules/
+target/
+__pycache__/
+.venv/
