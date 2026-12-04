@@ -1,0 +1,60 @@
+# OPCIONAL: probar en tu PC el modo "mysql" (el mismo que se usa en AWS con RDS)
+# antes de desplegar. Levanta un MySQL 8.0 local con las 4 bases y los 4 usuarios
+# de aws/rds/init.sql y cambia DB_ENGINE=mysql en las 4 APIs.
+#
+#   copy .env.example .env        (Windows)   |   cp .env.example .env   (Linux/Mac)
+#   docker compose -f docker-compose.yml -f docker-compose.mysql.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.mysql.yml down -v   (al terminar)
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: mysql-local
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Define MYSQL_ROOT_PASSWORD en .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Define APP_DB_PASSWORD en .env}
+    volumes:
+      - ./aws/rds/init.sql:/init/init.sql:ro
+      - ./aws/rds/init-local.sh:/docker-entrypoint-initdb.d/init-local.sh:ro
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      retries: 20
+
+  users-api:
+    environment: &mysql_env
+      DB_ENGINE: mysql
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_NAME: users_db
+      DB_USER: users_user
+      DB_PASSWORD: ${APP_DB_PASSWORD}
+    depends_on:
+      mysql: { condition: service_healthy }
+
+  auth-api:
+    environment:
+      <<: *mysql_env
+      DB_NAME: auth_db
+      DB_USER: auth_user
+    depends_on:
+      mysql: { condition: service_healthy }
+
+  orders-api:
+    environment:
+      <<: *mysql_env
+      DB_NAME: orders_db
+      DB_USER: orders_user
+    depends_on:
+      mysql: { condition: service_healthy }
+
+  products-api:
+    environment:
+      <<: *mysql_env
+      DB_NAME: products_db
+      DB_USER: products_user
+    depends_on:
+      mysql: { condition: service_healthy }
+
+volumes:
+  mysql_data:

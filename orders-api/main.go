@@ -1,5 +1,9 @@
-// Orders API - Go (net/http + SQLite)
-// CRUD de pedidos. Puerto 8002. Base de datos: orders.db
+// Orders API - Go (net/http)
+// CRUD de pedidos. Puerto 8002.
+//
+// Base de datos según la variable de entorno DB_ENGINE:
+//   - sqlite (por defecto, entorno local): archivo DB_PATH -> orders.db
+//   - mysql  (AWS): Amazon RDS MySQL, base DB_NAME          -> orders_db
 package main
 
 import (
@@ -10,8 +14,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 
-	_ "modernc.org/sqlite" // driver SQLite en Go puro (no necesita CGO)
+	"github.com/go-sql-driver/mysql" // driver MySQL (Amazon RDS)
+	_ "modernc.org/sqlite"           // driver SQLite en Go puro (no necesita CGO)
 )
 
 type Order struct {
@@ -30,33 +37,80 @@ var estadosValidos = map[string]bool{
 	"pendiente": true, "enviado": true, "entregado": true, "cancelado": true,
 }
 
+var schemas = map[string]string{
+	"sqlite": `CREATE TABLE IF NOT EXISTS orders (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		cliente VARCHAR(100) NOT NULL,
+		producto VARCHAR(100) NOT NULL,
+		cantidad INTEGER NOT NULL DEFAULT 1,
+		total REAL NOT NULL DEFAULT 0,
+		estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
+		fecha TEXT DEFAULT CURRENT_TIMESTAMP
+	)`,
+	"mysql": `CREATE TABLE IF NOT EXISTS orders (
+		id INT AUTO_INCREMENT PRIMARY KEY,
+		cliente VARCHAR(100) NOT NULL,
+		producto VARCHAR(100) NOT NULL,
+		cantidad INT NOT NULL DEFAULT 1,
+		total DOUBLE NOT NULL DEFAULT 0,
+		estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
+		fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	)`,
+}
+
 func main() {
-	dbPath := getenv("DB_PATH", "data/orders.db")
-	os.MkdirAll(filepath.Dir(dbPath), 0o755)
+	engine := strings.ToLower(getenv("DB_ENGINE", "sqlite"))
+	var driver, dsn, destino string
+
+	if engine == "mysql" {
+		cfg := mysql.NewConfig()
+		cfg.User = os.Getenv("DB_USER")
+		cfg.Passwd = os.Getenv("DB_PASSWORD")
+		cfg.Net = "tcp"
+		cfg.Addr = getenv("DB_HOST", "localhost") + ":" + getenv("DB_PORT", "3306")
+		cfg.DBName = getenv("DB_NAME", "orders_db")
+		cfg.TLSConfig = "preferred"
+		cfg.AllowNativePasswords = true
+		cfg.Timeout = 5 * time.Second
+		driver, dsn = "mysql", cfg.FormatDSN()
+		destino = cfg.Addr + "/" + cfg.DBName
+	} else {
+		engine = "sqlite"
+		dbPath := getenv("DB_PATH", "data/orders.db")
+		os.MkdirAll(filepath.Dir(dbPath), 0o755)
+		driver, dsn, destino = "sqlite", dbPath, dbPath
+	}
 
 	var err error
-	db, err = sql.Open("sqlite", dbPath)
+	db, err = sql.Open(driver, dsn)
 	if err != nil {
 		log.Fatal(err)
 	}
-	db.SetMaxOpenConns(1) // SQLite: una conexión de escritura evita bloqueos
+	if engine == "sqlite" {
+		db.SetMaxOpenConns(1) // SQLite: una conexión de escritura evita bloqueos
+	} else {
+		db.SetConnMaxLifetime(3 * time.Minute)
+	}
 
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS orders (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		cliente TEXT NOT NULL,
-		producto TEXT NOT NULL,
-		cantidad INTEGER NOT NULL DEFAULT 1,
-		total REAL NOT NULL DEFAULT 0,
-		estado TEXT NOT NULL DEFAULT 'pendiente',
-		fecha TEXT DEFAULT (datetime('now'))
-	)`)
-	if err != nil {
+	// En AWS la base puede tardar en aceptar conexiones: reintentar unos segundos
+	for intento := 1; ; intento++ {
+		if err = db.Ping(); err == nil {
+			break
+		}
+		if intento == 10 {
+			log.Fatal("No se pudo conectar a la base de datos: ", err)
+		}
+		log.Printf("Esperando la base de datos (%d/10): %v", intento, err)
+		time.Sleep(3 * time.Second)
+	}
+
+	if _, err = db.Exec(schemas[engine]); err != nil {
 		log.Fatal(err)
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]string{"status": "ok", "service": "orders-api"})
+		writeJSON(w, 200, map[string]string{"status": "ok", "service": "orders-api", "db_engine": engine})
 	})
 	mux.HandleFunc("POST /orders", createOrder)
 	mux.HandleFunc("GET /orders", listOrders)
@@ -65,7 +119,7 @@ func main() {
 	mux.HandleFunc("DELETE /orders/{id}", deleteOrder)
 
 	port := getenv("PORT", "8002")
-	log.Printf("Orders API escuchando en el puerto %s (DB: %s)", port, dbPath)
+	log.Printf("Orders API escuchando en el puerto %s usando %s (%s)", port, engine, destino)
 	log.Fatal(http.ListenAndServe(":"+port, mux))
 }
 

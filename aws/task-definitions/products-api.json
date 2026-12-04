@@ -1,0 +1,67 @@
+{
+  "family": "products-api",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": {
+    "operatingSystemFamily": "LINUX",
+    "cpuArchitecture": "X86_64"
+  },
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "products-api",
+      "image": "<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com/products-api:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8003,
+          "hostPort": 8003,
+          "protocol": "tcp",
+          "name": "products-api-8003"
+        }
+      ],
+      "environment": [
+        {
+          "name": "DB_ENGINE",
+          "value": "mysql"
+        },
+        {
+          "name": "DB_HOST",
+          "value": "<RDS_ENDPOINT>"
+        },
+        {
+          "name": "DB_PORT",
+          "value": "3306"
+        },
+        {
+          "name": "DB_NAME",
+          "value": "products_db"
+        },
+        {
+          "name": "DB_USER",
+          "value": "products_user"
+        },
+        {
+          "name": "DB_PASSWORD",
+          "value": "<PASSWORD_PRODUCTS>"
+        },
+        {
+          "name": "PORT",
+          "value": "8003"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/products-api",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

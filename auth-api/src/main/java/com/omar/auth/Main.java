@@ -16,14 +16,24 @@ import java.sql.*;
 import java.util.*;
 
 /**
- * Auth API - Java (JDK HttpServer + SQLite)
- * Login y validación de credenciales. Puerto 8001. Base de datos: auth.db
+ * Auth API - Java (JDK HttpServer)
+ * Login y validación de credenciales. Puerto 8001.
+ *
+ * Base de datos según la variable de entorno DB_ENGINE:
+ *   - sqlite (por defecto, entorno local): archivo DB_PATH -> auth.db
+ *   - mysql  (AWS): Amazon RDS MySQL, base DB_NAME          -> auth_db
  */
 public class Main {
 
     private static final Gson GSON = new Gson();
-    private static final String DB_PATH = System.getenv().getOrDefault("DB_PATH", "data/auth.db");
-    private static final String DB_URL = "jdbc:sqlite:" + DB_PATH;
+    private static final Map<String, String> ENV = System.getenv();
+    private static final boolean MYSQL = ENV.getOrDefault("DB_ENGINE", "sqlite").equalsIgnoreCase("mysql");
+    private static final String DB_PATH = ENV.getOrDefault("DB_PATH", "data/auth.db");
+    private static final String DB_URL = MYSQL
+            ? "jdbc:mysql://" + ENV.get("DB_HOST") + ":" + ENV.getOrDefault("DB_PORT", "3306") + "/"
+              + ENV.getOrDefault("DB_NAME", "auth_db")
+              + "?sslMode=PREFERRED&allowPublicKeyRetrieval=true&connectTimeout=5000"
+            : "jdbc:sqlite:" + DB_PATH;
 
     public static void main(String[] args) throws Exception {
         initDb();
@@ -32,40 +42,65 @@ public class Main {
 
         server.createContext("/health", ex -> {
             if (!method(ex, "GET")) return;
-            send(ex, 200, Map.of("status", "ok", "service", "auth-api"));
+            send(ex, 200, Map.of("status", "ok", "service", "auth-api", "db_engine", MYSQL ? "mysql" : "sqlite"));
         });
         server.createContext("/register", Main::register);
         server.createContext("/login", Main::login);
         server.createContext("/logins", Main::listLogins);
 
         server.start();
-        System.out.println("Auth API escuchando en el puerto " + port + " (DB: " + DB_PATH + ")");
+        String destino = MYSQL ? ENV.get("DB_HOST") + "/" + ENV.getOrDefault("DB_NAME", "auth_db") : DB_PATH;
+        System.out.println("Auth API escuchando en el puerto " + port + " usando "
+                + (MYSQL ? "mysql" : "sqlite") + " (" + destino + ")");
     }
 
     // ---------- Base de datos ----------
 
     private static Connection conn() throws SQLException {
+        if (MYSQL) {
+            return DriverManager.getConnection(DB_URL, ENV.get("DB_USER"), ENV.get("DB_PASSWORD"));
+        }
         return DriverManager.getConnection(DB_URL);
     }
 
     private static void initDb() throws Exception {
-        File parent = new File(DB_PATH).getAbsoluteFile().getParentFile();
-        if (parent != null) parent.mkdirs();
-        try (Connection c = conn(); Statement st = c.createStatement()) {
+        if (!MYSQL) {
+            File parent = new File(DB_PATH).getAbsoluteFile().getParentFile();
+            if (parent != null) parent.mkdirs();
+        }
+        // En AWS la base puede tardar en aceptar conexiones: reintentar unos segundos
+        Connection c = null;
+        for (int intento = 1; c == null; intento++) {
+            try {
+                c = conn();
+            } catch (SQLException e) {
+                if (intento == 10) throw e;
+                System.out.println("Esperando la base de datos (" + intento + "/10): " + e.getMessage());
+                Thread.sleep(3000);
+            }
+        }
+        String autoId = MYSQL ? "INT AUTO_INCREMENT PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
+        try (Connection conn = c; Statement st = conn.createStatement()) {
             st.execute("CREATE TABLE IF NOT EXISTS credentials (" +
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                    "username TEXT NOT NULL UNIQUE," +
-                    "password_hash TEXT NOT NULL," +
-                    "creado_en TEXT DEFAULT (datetime('now')))");
+                    "id " + autoId + "," +
+                    "username VARCHAR(100) NOT NULL UNIQUE," +
+                    "password_hash VARCHAR(64) NOT NULL," +
+                    "creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
             st.execute("CREATE TABLE IF NOT EXISTS login_logs (" +
-                    "id INTEGER PRIMARY KEY AUTOINCREMENT," +
-                    "username TEXT NOT NULL," +
+                    "id " + autoId + "," +
+                    "username VARCHAR(100) NOT NULL," +
                     "exitoso INTEGER NOT NULL," +
-                    "fecha TEXT DEFAULT (datetime('now')))");
-            // Usuario de prueba para la demostración
-            st.execute("INSERT OR IGNORE INTO credentials (username, password_hash) VALUES " +
+                    "fecha TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
+            // Usuario de prueba para la demostración (no falla si ya existe)
+            String insertIgnore = MYSQL ? "INSERT IGNORE" : "INSERT OR IGNORE";
+            st.execute(insertIgnore + " INTO credentials (username, password_hash) VALUES " +
                     "('admin', '" + sha256("admin123") + "')");
         }
+    }
+
+    /** Error de clave duplicada en SQLite (UNIQUE) o MySQL (código 1062) */
+    private static boolean isDuplicate(SQLException e) {
+        return e.getErrorCode() == 1062 || (e.getMessage() != null && e.getMessage().contains("UNIQUE"));
     }
 
     // ---------- Endpoints ----------
@@ -87,7 +122,7 @@ public class Main {
             ps.executeUpdate();
             send(ex, 201, Map.of("message", "Credenciales registradas", "username", user));
         } catch (SQLException e) {
-            if (e.getMessage() != null && e.getMessage().contains("UNIQUE")) {
+            if (isDuplicate(e)) {
                 send(ex, 409, Map.of("error", "El usuario ya existe"));
             } else {
                 send(ex, 500, Map.of("error", e.getMessage()));

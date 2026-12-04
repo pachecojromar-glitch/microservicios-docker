@@ -1,0 +1,67 @@
+{
+  "family": "orders-api",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": {
+    "operatingSystemFamily": "LINUX",
+    "cpuArchitecture": "X86_64"
+  },
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "orders-api",
+      "image": "<ACCOUNT_ID>.dkr.ecr.us-east-1.amazonaws.com/orders-api:latest",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 8002,
+          "hostPort": 8002,
+          "protocol": "tcp",
+          "name": "orders-api-8002"
+        }
+      ],
+      "environment": [
+        {
+          "name": "DB_ENGINE",
+          "value": "mysql"
+        },
+        {
+          "name": "DB_HOST",
+          "value": "<RDS_ENDPOINT>"
+        },
+        {
+          "name": "DB_PORT",
+          "value": "3306"
+        },
+        {
+          "name": "DB_NAME",
+          "value": "orders_db"
+        },
+        {
+          "name": "DB_USER",
+          "value": "orders_user"
+        },
+        {
+          "name": "DB_PASSWORD",
+          "value": "<PASSWORD_ORDERS>"
+        },
+        {
+          "name": "PORT",
+          "value": "8002"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/orders-api",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

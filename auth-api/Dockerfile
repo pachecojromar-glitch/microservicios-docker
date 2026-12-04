@@ -11,6 +11,9 @@ FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=build /build/target/auth-api.jar app.jar
 
+# Motor de base de datos: sqlite (local, por defecto) o mysql (Amazon RDS en AWS).
+# En AWS se sobrescribe con las variables de entorno de la definición de tarea de ECS.
+ENV DB_ENGINE=sqlite
 # SQLite: la base vive en /data (montado como volumen en docker-compose)
 ENV DB_PATH=/data/auth.db
 # Limita la RAM de Java para que quepa en una instancia pequeña
